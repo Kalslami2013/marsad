@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { SOURCES, pull, pool } from "./sources.mjs";
 import { FILES, classify, toks, alike, toll } from "./rules.mjs";
 const DIR = process.env.OUT || "out", H = 36e5, TZ = 3 * H;
+const YE_SIDES = new Set(["واس", "سبأ (عدن)"]);
 const SRC = Object.fromEntries(SOURCES.flatMap(s => [s.n, ...Object.values(s.by || {})].map(n => [n, s]))), KIND = Object.fromEntries(Object.entries(SRC).map(([n, s]) => [n, s.kind || ""]));
 // A story counts as an official statement when a ministry published it, or a state agency relayed a ministry.
 const SAY = /(?<!\p{L})[و]?(تُ?دين|يُ?دين|إدان(?:ة|ات)|تستنكر|تندد|بيان|(?:وزارة )?الخارجية)(?!\p{L})/u;
@@ -36,16 +37,18 @@ export async function process_(items, state, now) {
     if (g) { g.m.push({ ...i, c }); g.w.push(w); g.last = i.at; } else st.push({ first: i.at, last: i.at, w: [w], m: [{ ...i, c }] });
   }
   const stories = st.map(g => {
-    const ms = g.m.slice().reverse(), names = [...new Set(ms.map(m => m.n))], ind = names.filter(n => KIND[n] !== "party" && KIND[n] !== "gov");
+    // on Yemen the state agencies of the warring sides carry the same label as each other (economy news aside)
+    const ye = g.m.some(m => m.c.f.includes("ye") && m.c.k != "e"), kind = n => ye && YE_SIDES.has(n) ? "party" : KIND[n];
+    const ms = g.m.slice().reverse(), names = [...new Set(ms.map(m => m.n))], ind = names.filter(n => kind(n) !== "party" && kind(n) !== "gov");
     // headline: newest from an independent Arabic outlet, then any independent one
     const soft = / \| |شاهد|فيديو|مباشر|[؟?]|^خاص|\.\.\.?$/;
-    const lead = ms.find(m => !m.en && !KIND[m.n] && !soft.test(m.t)) || ms.find(m => !m.en && !KIND[m.n]) || ms.find(m => !KIND[m.n]) || ms.find(m => KIND[m.n] != "party") || ms[0];
-    const sum = lead.s || ms.find(m => m.s && !KIND[m.n])?.s || ms.find(m => m.s)?.s || "";
+    const lead = ms.find(m => !m.en && !kind(m.n) && !soft.test(m.t)) || ms.find(m => !m.en && !kind(m.n)) || ms.find(m => !kind(m.n)) || ms.find(m => kind(m.n) != "party") || ms[0];
+    const sum = lead.s || ms.find(m => m.s && !kind(m.n))?.s || ms.find(m => m.s)?.s || "";
     const sumBy = lead.s ? lead.n : ms.find(m => m.s === sum)?.n;
     const tolls = new Map(); for (const m of ms) { const v = toll(m.t); if (v && ![...tolls.values()].includes(m.n) && !tolls.has(v)) tolls.set(v, m.n); }
     const tv = [...tolls.keys()], real = tv.length > 1 && Math.max(...tv) <= Math.min(...tv) * 3;
-    return { id: lead.u, t: lead.t, tr: lead.tr ? 1 : 0, s: sum, sn: sumBy, at: g.last, first: g.first, d: ms[0].d, g: ms.some(m => KIND[m.n] == "gov" || (KIND[m.n] == "official" && SAY.test(m.t))) ? 1 : undefined, f: lead.c.f, k: lead.c.k, p: lead.c.p || ms.find(m => m.c.p)?.c.p || null, far: ms.every(m => m.c.far),
-      src: names.map(n => { const m = ms.find(m => m.n == n); return { n, u: m.u, ...(KIND[n] ? { k: KIND[n] } : {}) }; }), out: ind.length, toll: real ? [...tolls].map(([v, n]) => [v, n]) : undefined };
+    return { id: lead.u, t: lead.t, tr: lead.tr ? 1 : 0, s: sum, sn: sumBy, at: g.last, first: g.first, d: ms[0].d, g: ms.some(m => kind(m.n) == "gov" || (kind(m.n) == "official" && SAY.test(m.t))) ? 1 : undefined, f: lead.c.f, k: lead.c.k, p: lead.c.p || ms.find(m => m.c.p)?.c.p || null, far: ms.every(m => m.c.far),
+      src: names.map(n => { const m = ms.find(m => m.n == n); return { n, u: m.u, ...(kind(n) ? { k: kind(n) } : {}) }; }), out: ind.length, toll: real ? [...tolls].map(([v, n]) => [v, n]) : undefined };
   }).filter(s => !s.far || s.out >= 2).sort((a, b) => b.at - a.at);
   return { all, stories };
 }
