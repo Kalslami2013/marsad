@@ -1,0 +1,33 @@
+# Reads the sources every 5 minutes, for about 5.5 hours, then starts the next run. Free on a public repository.
+name: Watch
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["scripts/**", ".github/workflows/watch.yml"]
+  schedule:
+    - cron: "17 * * * *"
+permissions:
+  contents: write
+  actions: write
+concurrency:
+  group: watch
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Bring back the last results
+        run: |
+          mkdir -p out
+          for f in store.json bulletins.json; do curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github.raw" "https://api.github.com/repos/$GITHUB_REPOSITORY/contents/$f?ref=data" -o "out/$f" || rm -f "out/$f"; done
+      - run: node scripts/collect.mjs --loop
+      - name: Start the next run
+        if: success()
+        run: gh workflow run watch.yml --repo "$GITHUB_REPOSITORY"
